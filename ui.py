@@ -3,8 +3,8 @@ ui.py
 -----
 Renders all HUD elements onto the live frame:
   • Colour palette buttons (top bar)
-  • Clear / Save shortcut buttons
-  • Mode indicator (DRAW / ERASE)
+  • Clear / OCR shortcut buttons
+  • Mode indicator (DRAW / ERASE / FIST)
   • FPS counter
   • Gesture hint strip
   • OCR result overlay
@@ -72,7 +72,6 @@ class HUD:
         self.height       : int  = 480
         self.palette_rects: Dict[str, Tuple[int,int,int,int]] = {}
         self.clear_rect   : Tuple[int,int,int,int] = (0,0,0,0)
-        self.save_rect    : Tuple[int,int,int,int] = (0,0,0,0)
         self.ocr_rect     : Tuple[int,int,int,int] = (0,0,0,0)
         self._toasts      : List[Toast] = []
         self.ocr_text     : str  = ""
@@ -100,13 +99,12 @@ class HUD:
             x += btn_w + BUTTON_MARGIN
 
         # ---------- Action buttons (right side) ----------
-        btn_h   = BAR_HEIGHT - 2 * BUTTON_MARGIN
-        bx_base = width - 155
-        bw      = 45
+        # Two buttons: CLR and OCR, each 50 px wide with 6 px gap
+        bx_base = width - 110
+        bw      = 50
 
         self.clear_rect = (bx_base,      BUTTON_MARGIN, bx_base + bw,      BAR_HEIGHT - BUTTON_MARGIN)
-        self.save_rect  = (bx_base + 52, BUTTON_MARGIN, bx_base + bw + 52, BAR_HEIGHT - BUTTON_MARGIN)
-        self.ocr_rect   = (bx_base + 104,BUTTON_MARGIN, bx_base + bw + 104,BAR_HEIGHT - BUTTON_MARGIN)
+        self.ocr_rect   = (bx_base + 56, BUTTON_MARGIN, bx_base + bw + 56, BAR_HEIGHT - BUTTON_MARGIN)
 
     # ── Layout query helpers ──────────────────────────────────────────────────
 
@@ -126,10 +124,6 @@ class HUD:
 
     def is_clear_hit(self, x: int, y: int) -> bool:
         x1, y1, x2, y2 = self.clear_rect
-        return x1 <= x <= x2 and y1 <= y <= y2
-
-    def is_save_hit(self, x: int, y: int) -> bool:
-        x1, y1, x2, y2 = self.save_rect
         return x1 <= x <= x2 and y1 <= y <= y2
 
     def is_ocr_hit(self, x: int, y: int) -> bool:
@@ -156,8 +150,6 @@ class HUD:
 
         if self.is_clear_hit(x, y):
             return "CLEAR"
-        if self.is_save_hit(x, y):
-            return "SAVE"
         if self.is_ocr_hit(x, y):
             return "OCR"
         return None
@@ -214,7 +206,6 @@ class HUD:
         # ── Action buttons ──
         for label, rect, bg in [
             ("CLR", self.clear_rect, (0,  60, 200)),
-            ("SAV", self.save_rect,  (0, 160,  60)),
             ("OCR", self.ocr_rect,   (160, 60,   0)),
         ]:
             x1, y1, x2, y2 = rect
@@ -321,7 +312,6 @@ class HUD:
 KEYBOARD_HELP = [
     ("Q",     "Quit"),
     ("C",     "Clear canvas"),
-    ("S",     "Save canvas"),
     ("O",     "Toggle OCR"),
     ("R",     "Run OCR now"),
     ("E",     "Toggle Erase"),

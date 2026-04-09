@@ -9,12 +9,10 @@ Features
 * Exponential moving-average smoothing for stable strokes
 * Erase mode (black circles)
 * Clear canvas
-* Save canvas to timestamped PNG
+* Fist gesture ends the current stroke (lift_pen)
 """
 
 import os
-import time
-from datetime import datetime
 from typing import Optional, Tuple
 
 import cv2
@@ -76,7 +74,6 @@ class DrawingCanvas:
     ----------
     width, height   : Canvas dimensions (should match webcam resolution)
     eraser_radius   : Radius of the erase brush in pixels
-    save_directory  : Where to write saved PNG files
     """
 
     def __init__(
@@ -84,12 +81,10 @@ class DrawingCanvas:
         width: int = 640,
         height: int = 480,
         eraser_radius: int = 25,
-        save_directory: str = "saved_drawings",
     ):
         self.width  = width
         self.height = height
         self.eraser_radius = eraser_radius
-        self.save_directory = save_directory
 
         # Primary canvas – black background, colour strokes drawn here
         self.canvas: np.ndarray = np.zeros((height, width, 3), dtype=np.uint8)
@@ -101,8 +96,6 @@ class DrawingCanvas:
         # Current drawing colour
         self.color: Tuple[int, int, int] = (0, 255, 255)   # cyan default
         self.brush_thickness: int = 4
-
-        os.makedirs(save_directory, exist_ok=True)
 
     # ── Drawing ──────────────────────────────────────────────────────────────
 
@@ -178,22 +171,6 @@ class DrawingCanvas:
     def set_brush_thickness(self, thickness: int):
         """Set line thickness in pixels."""
         self.brush_thickness = max(1, thickness)
-
-    # ── Save ─────────────────────────────────────────────────────────────────
-
-    def save(self) -> str:
-        """
-        Save the current canvas as a PNG.
-
-        Returns
-        -------
-        str  Path to the saved file.
-        """
-        ts       = datetime.now().strftime("%Y%m%d_%H%M%S")
-        filename = os.path.join(self.save_directory, f"airdraw_{ts}.png")
-        cv2.imwrite(filename, self.canvas)
-        print(f"[AirDraw] Canvas saved → {filename}")
-        return filename
 
     # ── Accessors ─────────────────────────────────────────────────────────────
 

@@ -7,11 +7,17 @@ Usage
 -----
     python main.py [--camera INDEX] [--width W] [--height H]
 
+Gestures
+--------
+    ☝️  Index finger only  → Draw
+    ✌️  Index + Middle     → Erase
+    ✊  Fist               → End current stroke (lift pen)
+    ✋  Open palm          → Clear entire canvas
+
 Keyboard shortcuts
 ------------------
     Q        Quit
     C        Clear canvas
-    S        Save canvas
     O        Toggle OCR overlay
     R        Run OCR now
     E        Toggle erase mode
@@ -32,8 +38,8 @@ import numpy as np
 # ── Local modules ──────────────────────────────────────────────────────────────
 from hand_tracker   import HandTracker
 from gesture_utils  import (
-    get_finger_states, classify_gesture,
-    GESTURE_DRAW, GESTURE_ERASE, GESTURE_CLEAR, GESTURE_SAVE, GESTURE_IDLE,
+    get_finger_states, classify_gesture, is_fist,
+    GESTURE_DRAW, GESTURE_ERASE, GESTURE_CLEAR, GESTURE_FIST, GESTURE_IDLE,
 )
 from drawing_utils  import DrawingCanvas
 from ui             import HUD, PALETTE, draw_help_overlay
@@ -114,10 +120,13 @@ class AirDrawApp:
         self.erase_mode    : bool  = False
         self.show_help     : bool  = False
         self.fps_counter              = FPSCounter()
-        self.save_debounce            = DebouncedAction(cooldown=2.0)
         self.clear_debounce           = DebouncedAction(cooldown=1.5)
         self.button_debounce          = DebouncedAction(cooldown=0.5)
         self.ocr_debounce             = DebouncedAction(cooldown=3.0)
+
+        # Fist-flash: timestamp of last confirmed fist (for visual cue)
+        self._fist_flash_at: float = 0.0
+        self._FIST_FLASH_DURATION: float = 0.4   # seconds to show the cue
 
         # Gesture state (for hysteresis / stability)
         self._gesture_history: deque = deque(maxlen=8)
@@ -144,11 +153,6 @@ class AirDrawApp:
         if self.clear_debounce.fire():
             self.canvas.clear()
             self.hud.show_toast("Canvas cleared", color=(60,60,220))
-
-    def _do_save(self):
-        if self.save_debounce.fire():
-            path = self.canvas.save()
-            self.hud.show_toast(f"Saved!", color=(50,220,50))
 
     def _do_ocr(self):
         if self.ocr_debounce.fire():
@@ -200,8 +204,6 @@ class AirDrawApp:
                         self.hud.show_toast(f"Color: {hit}", color=PALETTE[hit])
                     elif hit == "CLEAR":
                         self._do_clear()
-                    elif hit == "SAVE":
-                        self._do_save()
                     elif hit == "OCR":
                         self._do_ocr()
                 # Don't draw while finger is in UI bar
@@ -222,9 +224,12 @@ class AirDrawApp:
                     self._do_clear()
                     self.canvas.lift_pen()
 
-                elif gesture == GESTURE_SAVE:
-                    self._do_save()
+                elif gesture == GESTURE_FIST:
+                    # Fist ends the current stroke without clearing the canvas.
+                    # Record timestamp so the visual flash cue can be rendered.
                     self.canvas.lift_pen()
+                    if is_fist(landmarks):   # confirm with robust dual-signal check
+                        self._fist_flash_at = time.time()
 
                 elif gesture == GESTURE_ERASE:
                     if tip_raw:
@@ -242,10 +247,10 @@ class AirDrawApp:
                     self.canvas.lift_pen()
 
             # ── Update mode for HUD ──
-            if gesture in (GESTURE_ERASE,):
+            if gesture == GESTURE_ERASE or self.erase_mode:
                 self.mode = "ERASE"
-            elif self.erase_mode:
-                self.mode = "ERASE"
+            elif gesture == GESTURE_FIST:
+                self.mode = "FIST"
             elif gesture == GESTURE_DRAW:
                 self.mode = "DRAW"
             else:
@@ -275,6 +280,31 @@ class AirDrawApp:
                 cv2.circle(composited, tip_raw, 8, color_dot, 2, cv2.LINE_AA)
                 cv2.circle(composited, tip_raw, 2, (255,255,255), -1, cv2.LINE_AA)
 
+            # ── 11b. Fist flash visual cue ──
+            # For _FIST_FLASH_DURATION seconds after a fist, draw an expanding
+            # red ring around the palm centre so the user gets clear feedback
+            # that the stroke was ended.
+            fist_age = time.time() - self._fist_flash_at
+            if fist_age < self._FIST_FLASH_DURATION and landmarks:
+                # Normalise 0→1 over the flash window (1 = just fired, 0 = expired)
+                t_norm  = 1.0 - (fist_age / self._FIST_FLASH_DURATION)
+                # Palm centre = landmark 9 (middle-finger MCP)
+                px, py  = landmarks[9]
+                # Ring expands outward as it fades
+                radius  = int(24 + 26 * (1.0 - t_norm))
+                opacity = int(220 * t_norm)
+                ring_color = (opacity // 4, opacity // 4, opacity)   # red-ish BGR
+                cv2.circle(composited, (px, py), radius, ring_color, 3, cv2.LINE_AA)
+                # Small label above the ring
+                label_y = py - radius - 8
+                if label_y > 10:
+                    cv2.putText(
+                        composited, "stroke ended",
+                        (px - 45, label_y),
+                        cv2.FONT_HERSHEY_DUPLEX, 0.45,
+                        (160, 160, 255), 1, cv2.LINE_AA,
+                    )
+
             # ── 12. Help overlay ──
             if self.show_help:
                 composited = draw_help_overlay(composited)
@@ -288,8 +318,6 @@ class AirDrawApp:
                 break
             elif key == ord('c'):
                 self._do_clear()
-            elif key == ord('s'):
-                self._do_save()
             elif key == ord('o'):
                 self.hud.show_ocr_overlay = not self.hud.show_ocr_overlay
                 state = "ON" if self.hud.show_ocr_overlay else "OFF"

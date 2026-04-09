@@ -18,10 +18,11 @@ Gesture map
 [0, 1, 0, 0, 0]  → DRAW      (index only)
 [0, 1, 1, 0, 0]  → ERASE     (index + middle)
 [1, 1, 1, 1, 1]  → CLEAR     (open palm)
-[1, 0, 0, 0, 0]  → SAVE      (thumbs-up)
+[0, 0, 0, 0, 0]  → FIST      (ends current stroke)
 anything else    → IDLE
 """
 
+import math
 from typing import List, Optional, Tuple
 
 # ── Landmark index constants ────────────────────────────────────────────────
@@ -32,11 +33,14 @@ MIDDLE_TIP  = 12; MIDDLE_PIP  = 10
 RING_TIP    = 16; RING_PIP    = 14
 PINKY_TIP   = 20; PINKY_PIP   = 18
 
+# Palm center used for fist distance check (middle-finger MCP)
+PALM_CENTER = 9
+
 # Named gestures (string constants for clarity across modules)
 GESTURE_DRAW  = "DRAW"
 GESTURE_ERASE = "ERASE"
 GESTURE_CLEAR = "CLEAR"
-GESTURE_SAVE  = "SAVE"
+GESTURE_FIST  = "FIST"
 GESTURE_IDLE  = "IDLE"
 
 
@@ -97,16 +101,60 @@ def classify_gesture(finger_states: List[int]) -> str:
     if [t, i, m, r, p] == [1, 1, 1, 1, 1]:
         return GESTURE_CLEAR          # open palm  ✋
 
-    if [t, i, m, r, p] == [1, 0, 0, 0, 0]:
-        return GESTURE_SAVE           # thumbs-up  👍
-
     if [i, m, r, p] == [1, 1, 0, 0]:
         return GESTURE_ERASE          # peace / scissors ✌️
 
     if [i, m, r, p] == [1, 0, 0, 0]:
         return GESTURE_DRAW           # pointing  ☝️
 
+    if [t, i, m, r, p] == [0, 0, 0, 0, 0]:
+        return GESTURE_FIST           # fist — ends stroke ✊
+
     return GESTURE_IDLE
+
+
+def is_fist(landmarks: List[Tuple[int, int]]) -> bool:
+    """
+    Robust fist detection using TWO independent signals that must both agree:
+
+    1. Finger-state vector: all 5 fingers report folded  → [0,0,0,0,0]
+    2. Proximity check: all 4 non-thumb fingertips are within
+       ``threshold_ratio * hand_span`` of the palm centre (landmark 9).
+       This rejects false positives from partially-visible or sideways hands.
+
+    Parameters
+    ----------
+    landmarks : list[(int, int)]   21 pixel-space landmarks, or None.
+
+    Returns
+    -------
+    bool   True only when both signals confirm a fist.
+    """
+    if landmarks is None or len(landmarks) < 21:
+        return False
+
+    # Signal 1 — finger states
+    states = get_finger_states(landmarks)
+    if states != [0, 0, 0, 0, 0]:
+        return False
+
+    # Signal 2 — distance: fingertips close to palm centre
+    palm   = landmarks[PALM_CENTER]
+    # Use wrist→middle-MCP span as the normalisation reference
+    wrist  = landmarks[0]
+    hand_span = math.hypot(palm[0] - wrist[0], palm[1] - wrist[1])
+    if hand_span < 1:        # degenerate frame
+        return False
+
+    threshold = hand_span * 0.90   # tips must be within 90 % of hand span
+    fingertips = [INDEX_TIP, MIDDLE_TIP, RING_TIP, PINKY_TIP]
+    for tip_idx in fingertips:
+        tip = landmarks[tip_idx]
+        dist = math.hypot(tip[0] - palm[0], tip[1] - palm[1])
+        if dist > threshold:
+            return False            # a finger is still too extended
+
+    return True
 
 
 def is_fingertip_in_region(
